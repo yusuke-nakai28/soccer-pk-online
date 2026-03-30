@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Soccer PK Shootout - Online PvP</title>
+    <link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Noto+Sans+JP:wght@400;700;900&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+    <style>
+        :root {
+            --grass-light: #4ade80;
+            --grass-dark: #22c55e;
+            --rakus: #3b82f6;
+            --brexa: #ef4444;
+            --text-main: #f8fafc;
+            --panel-bg: rgba(15, 23, 42, 0.85);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+        
+        body {
+            font-family: 'Noto Sans JP', sans-serif;
+            background: repeating-linear-gradient(
+                0deg,
+                var(--grass-dark),
+                var(--grass-dark) 50px,
+                var(--grass-light) 50px,
+                var(--grass-light) 100px
+            );
+            color: var(--text-main);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+        }
+
+        /* ----- Scoreboard ----- */
+        .scoreboard {
+            width: 100%; max-width: 800px;
+            background: var(--panel-bg);
+            display: flex; flex-direction: column;
+            padding: 15px 20px;
+            border-bottom-left-radius: 20px;
+            border-bottom-right-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+            z-index: 100;
+        }
+        
+        .teams-row {
+            display: flex; justify-content: space-between; align-items: center;
+            font-family: 'Oswald', sans-serif; font-size: 1.8rem; font-weight: 700;
+        }
+        
+        .team-box { display: flex; align-items: center; gap: 15px; width: 40%; }
+        .team-box.brexa { justify-content: flex-end; }
+        
+        .score {
+            font-size: 3rem; color: #fbbf24; text-shadow: 0 0 10px rgba(251, 191, 36, 0.5);
+            background: #000; padding: 0 15px; border-radius: 10px;
+        }
+
+        .name-tag { padding: 5px 15px; border-radius: 8px; font-family: 'Oswald'; }
+        .bg-rakus { background: var(--rakus); }
+        .bg-brexa { background: var(--brexa); }
+
+        .history-row { display: flex; justify-content: space-between; margin-top: 10px; }
+        .history { display: flex; gap: 5px; }
+        .dot {
+            width: 24px; height: 24px; border-radius: 50%;
+            background: #334155; display: flex; align-items: center; justify-content: center;
+            font-weight: bold; font-size: 0.9rem; border: 2px solid #1e293b;
+        }
+        .dot.o { background: #10b981; color: white; border-color: #047857; }
+        .dot.x { background: #ef4444; color: white; border-color: #b91c1c; }
+
+        /* ----- Player Info ----- */
+        .player-info {
+            position: absolute; top: 140px; left: 50%; transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7); border: 2px solid #fff;
+            padding: 10px 30px; border-radius: 50px; text-align: center;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5); z-index: 100; min-width: 300px;
+        }
+        .player-role { font-size: 1rem; color: #cbd5e1; font-weight: bold; letter-spacing: 2px; }
+        .player-name { font-size: 1.8rem; font-weight: 900; margin: 5px 0; color: #fff; }
+        .player-pos { font-size: 1.2rem; color: #fbbf24; font-weight: bold; }
+
+        /* ----- Field / 3D Scene ----- */
+        .field {
+            position: relative; flex-grow: 1; width: 100%; max-width: 1000px;
+            display: flex; justify-content: center; align-items: flex-end;
+            padding-bottom: 50px;
+        }
+
+        .pitch-lines {
+            position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+            width: 600px; height: 100%; z-index: 0; pointer-events: none;
+        }
+        .line-penalty-area {
+            position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+            width: 500px; height: 350px; border: 4px solid rgba(255,255,255,0.7); border-bottom: none;
+        }
+        .line-goal-area {
+            position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+            width: 250px; height: 120px; border: 4px solid rgba(255,255,255,0.7); border-bottom: none;
+        }
+        .line-penalty-arc {
+            position: absolute; bottom: 350px; left: 50%; transform: translateX(-50%);
+            width: 180px; height: 60px; border: 4px solid rgba(255,255,255,0.7);
+            border-top-left-radius: 90px; border-top-right-radius: 90px; border-bottom: none;
+        }
+        .line-penalty-spot {
+            position: absolute; bottom: 180px; left: 50%; transform: translateX(-50%);
+            width: 12px; height: 12px; background: rgba(255,255,255,0.8); border-radius: 50%;
+        }
+
+        .goal {
+            position: absolute; bottom: 350px; left: 50%; transform: translateX(-50%);
+            width: 400px; height: 180px; border: 8px solid #fff; border-bottom: none;
+            background: 
+                linear-gradient(90deg, transparent 95%, rgba(255,255,255,0.4) 100%),
+                linear-gradient(0deg, transparent 95%, rgba(255,255,255,0.4) 100%);
+            background-size: 20px 20px; box-shadow: inset 0 0 50px rgba(0,0,0,0.5); z-index: 5;
+        }
+
+        /* ----- GK ----- */
+        .gk {
+            position: absolute; bottom: 350px; left: 50%; width: 60px; height: 100px;
+            transform: translateX(-50%); transition: all 0.3s cubic-bezier(0.1, 0.9, 0.2, 1);
+            z-index: 10; display: flex; justify-content: center;
+        }
+        .gk-body {
+            width: 44px; height: 75px; background: #facc15; border-radius: 12px;
+            position: absolute; top: 35px; border: 2px solid #000; z-index: 12;
+            display: flex; flex-direction: column; align-items: center;
+        }
+        .gk-head {
+            position: absolute; top: 10px; width: 30px; height: 30px;
+            background: #fbcfe8; border-radius: 50%; border: 2px solid #000; z-index: 13;
+        }
+        .gk-arm {
+            width: 16px; height: 60px; background: #facc15; border-radius: 8px;
+            position: absolute; top: 35px; border: 2px solid #000;
+            transition: all 0.3s cubic-bezier(0.1, 0.9, 0.2, 1); z-index: 11;
+        }
+        .left-arm { left: -5px; transform-origin: top center; transform: rotate(10deg); }
+        .right-arm { right: -5px; transform-origin: top center; transform: rotate(-10deg); }
+        
+        .gk.dive-left { transform: translate(calc(-50% - 170px), 0) rotate(-75deg); bottom: 380px; }
+        .gk.dive-right { transform: translate(calc(-50% + 170px), 0) rotate(75deg); bottom: 380px; }
+        .gk.dive-center { transform: translateX(-50%); bottom: 380px; }
+
+        .gk-name {
+            position: absolute; top: -70px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.8); color: white; padding: 4px 10px;
+            font-size: 0.9rem; border-radius: 5px; white-space: nowrap; font-weight: bold; border: 1px solid #facc15;
+            z-index: 15;
+        }
+
+        .gk-speech {
+            position: absolute; top: -110px; left: 100%; transform: scale(0);
+            background: white; color: #ef4444; font-size: 1.8rem; font-weight: 900; font-family: 'Oswald';
+            padding: 5px 15px; border-radius: 15px; border: 3px solid #000;
+            white-space: nowrap; z-index: 200; box-shadow: 4px 4px 0 #000;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            opacity: 0; pointer-events: none;
+        }
+        .gk-speech::before {
+            content:''; position: absolute; bottom: -8px; left: 10px;
+            border-width: 10px 10px 0; border-style: solid; border-color: #000 transparent transparent;
+        }
+        .gk-speech.show { transform: scale(1); opacity: 1; }
+
+        /* ----- ボール ----- */
+        .ball-container {
+            position: absolute; bottom: 180px; left: 50%; width: 45px; height: 45px;
+            transform: translateX(-50%) translateZ(0); z-index: 20;
+            transition: all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        .ball-texture {
+            width: 100%; height: 100%; border-radius: 50%;
+            background: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="48" fill="%23fff" stroke="%23333" stroke-width="2"/><path d="M50 20 l20 15 v25 l-20 15 l-20 -15 v-25 z" fill="%23111"/><path d="M50 20 l10 -15 M70 35 l20 -5 M70 60 l15 15 M50 75 l0 20 M30 60 l-15 15 M30 35 l-20 -5" stroke="%23111" stroke-width="4"/></svg>') no-repeat center center;
+            background-size: cover;
+            box-shadow: inset -5px -5px 15px rgba(0,0,0,0.6), 5px 5px 15px rgba(0,0,0,0.5);
+        }
+        .ball-texture.spin { animation: spin 0.4s linear infinite; }
+        @keyframes spin { 100% { transform: rotate(720deg); } }
+
+        /* ----- キッカー ----- */
+        .kicker {
+            position: absolute; bottom: 10px; left: 50%; width: 100px; height: 180px;
+            transform: translateX(-50%) translateZ(0); z-index: 30;
+            display: flex; flex-direction: column; align-items: center;
+            opacity: 1; transition: transform 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
+        }
+        .kicker-head { width: 50px; height: 50px; border-radius: 50%; background: #fbcfe8; margin-bottom: 5px; position: relative; z-index: 1; border: 2px solid #000; }
+        .kicker-body { 
+            width: 80px; height: 80px; background: var(--rakus); border-radius: 20px 20px 0 0;
+            display: flex; align-items: center; justify-content: center;
+            color: white; font-weight: 900; font-size: 3rem; font-family: 'Oswald';
+            position: relative; z-index: 2; border: 2px solid #000;
+        }
+        .kicker-legs { display: flex; gap: 15px; width: 100%; justify-content: center; position: relative; z-index: 1; margin-top: -2px; }
+        .leg { width: 30px; height: 50px; background: #fff; border: 2px solid #000; border-top: none; }
+        
+        .kicker.run { transform: translate(-50%, -70px) scale(0.85); }
+        .kicker.kick { transform: translate(-40%, -70px) scale(0.85) rotate(15deg); }
+
+        .kicker-speech {
+            position: absolute; top: -60px; left: 90%; transform: scale(0);
+            background: white; color: #000; font-size: 1.5rem; font-weight: 900;
+            padding: 10px 20px; border-radius: 20px; border: 3px solid #000;
+            white-space: nowrap; z-index: 200; box-shadow: 5px 5px 0 #000;
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            opacity: 0; pointer-events: none;
+        }
+        .kicker-speech::before {
+            content:''; position: absolute; bottom: -12px; left: 20px;
+            border-width: 12px 12px 0; border-style: solid; border-color: #000 transparent transparent;
+        }
+        .kicker-speech.show { transform: scale(1); opacity: 1; }
+
+        /* ----- Countdown ----- */
+        .countdown {
+            position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 18rem; font-family: 'Oswald'; font-weight: 900; color: #facc15; 
+            text-shadow: 0 0 30px #000, 0 0 60px #000;
+            z-index: 210; opacity: 0; pointer-events: none;
+            transition: transform 0.2s, opacity 0.2s;
+        }
+        .countdown.show { opacity: 1; transform: translate(-50%, -50%) scale(1.2); }
+
+        /* ----- UI ----- */
+        .selection-ui {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 20px; z-index: 100;
+            width: 100%; max-width: 600px; justify-content: center;
+        }
+        .dir-btn {
+            padding: 20px 40px; font-size: 1.5rem; font-weight: 900;
+            background: linear-gradient(180deg, #f8fafc, #cbd5e1); color: #0f172a;
+            border: 4px solid #fff; border-radius: 15px; cursor: pointer;
+            box-shadow: 0 10px 0 #94a3b8, 0 15px 20px rgba(0,0,0,0.4);
+            transition: transform 0.1s, box-shadow 0.1s, opacity 0.3s; flex: 1; text-align: center;
+        }
+        .dir-btn:active { transform: translateY(10px); box-shadow: 0 0 0 #94a3b8, 0 5px 10px rgba(0,0,0,0.4); }
+        .dir-btn:disabled { opacity: 0; pointer-events: none; }
+        
+        .role-badge { position: absolute; top: -30px; left: 50%; transform: translateX(-50%);
+                      background: #eab308; color: #000; padding: 5px 20px; border-radius: 10px; font-size: 1.2rem; font-weight: 900; white-space: nowrap;}
+
+        .message-overlay {
+            position: absolute; top: 45%; left: 50%; transform: translate(-50%, -50%);
+            font-size: 7rem; font-weight: 900; text-align: center; letter-spacing: 5px;
+            text-shadow: 0 0 20px #000, 0 0 50px #000;
+            opacity: 0; pointer-events: none; transition: opacity 0.3s, transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 250; width: 100%;
+        }
+        .message-overlay.show { opacity: 1; transform: translate(-50%, -50%) scale(1.1); }
+        .mes-goal { color: #facc15; }
+        .mes-save { color: #ef4444; }
+
+        .result-screen {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); z-index: 1000;
+            display: none; flex-direction: column; justify-content: center; align-items: center;
+        }
+        .result-title { font-size: 6rem; font-weight: 900; margin-bottom: 20px; color: #facc15; }
+        .restart-btn {
+            padding: 20px 50px; font-size: 2rem; font-weight: bold; background: #3b82f6;
+            color: white; border: none; border-radius: 50px; cursor: pointer; margin-top: 30px;
+        }
+
+        /* ----- P2P Lobby Overlay ----- */
+        .lobby-overlay {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 23, 42, 0.95); z-index: 9000;
+            display: flex; flex-direction: column; justify-content: center; align-items: center; color: white;
+            transition: opacity 0.5s;
+        }
+        .lobby-title { font-size: 4rem; font-family: 'Oswald'; margin-bottom: 30px; color: #fbbf24; }
+        .lobby-menu { display: flex; gap: 30px; }
+        .lobby-box {
+            background: rgba(255,255,255,0.1); padding: 40px; border-radius: 20px; text-align: center;
+            border: 2px solid rgba(255,255,255,0.2); width: 350px;
+        }
+        .lobby-box h2 { font-size: 2rem; margin-bottom: 10px; color: #60a5fa; }
+        .lobby-box.guest h2 { color: #f87171; }
+        .lobby-btn {
+            padding: 15px 30px; font-size: 1.5rem; font-weight: bold; background: #10b981;
+            color: white; border: none; border-radius: 10px; cursor: pointer; margin-top: 20px;
+            width: 100%; transition: background 0.2s;
+        }
+        .lobby-btn:hover { background: #059669; }
+        .lobby-input {
+            padding: 15px; font-size: 1.5rem; width: 100%; text-align: center;
+            border-radius: 10px; border: 2px solid #ccc; margin-top: 20px; outline: none;
+            text-transform: uppercase;
+        }
+        #hostWaitingInfo { display: none; text-align: center; }
+        .room-id { font-size: 5rem; font-family: 'Oswald'; color: #facc15; letter-spacing: 10px; margin: 20px 0; }
+        .loading-text { font-size: 1.5rem; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+    </style>
+</head>
+<body>
+
+    <!-- Lobby / P2P Setup -->
+    <div class="lobby-overlay" id="lobbyOverlay">
+        <h1 class="lobby-title">⚽ 超次元PK対戦 ONLINE ⚽</h1>
+        
+        <div class="lobby-menu" id="lobbyMenu">
+            <div class="lobby-box">
+                <h2>Rakus FC (先攻)</h2>
+                <p>ホストとして部屋を作成します。<br>相手を待つ合言葉が発行されます。</p>
+                <button class="lobby-btn" onclick="hostGame()">部屋を作る</button>
+            </div>
+            
+            <div class="lobby-box guest">
+                <h2>BREXA FC (後攻)</h2>
+                <p>相手から教えられた合言葉を入力して<br>対戦部屋に合流します。</p>
+                <input type="text" id="joinIdInput" class="lobby-input" placeholder="合言葉 (例: RAKUS-1234)">
+                <button class="lobby-btn" style="background:#3b82f6;" onclick="joinGame()">接続して対戦開始</button>
+            </div>
+        </div>
+
+        <div id="hostWaitingInfo">
+            <h2>あなたの合言葉（相手に伝えてください）</h2>
+            <div class="room-id" id="myRoomId">----</div>
+            <p class="loading-text">対戦相手の接続を待っています...</p>
+        </div>
+        
+        <div id="joinWaitingInfo" style="display:none; text-align:center;">
+            <div class="room-id">接続中...</div>
+            <p class="loading-text">対戦相手のルームに接続しています...</p>
+        </div>
+    </div>
+
+
+    <!-- Scoreboard -->
+    <div class="scoreboard">
+        <div class="teams-row">
+            <div class="team-box"><span class="score" id="scoreA">0</span><div class="name-tag bg-rakus">Rakus FC</div></div>
+            <div style="font-size: 1.2rem; color: #94a3b8;">- PK MATCH -</div>
+            <div class="team-box brexa"><div class="name-tag bg-brexa">BREXA FC</div><span class="score" id="scoreB">0</span></div>
+        </div>
+        <div class="history-row">
+            <div class="history" id="histA"></div>
+            <div class="history" id="histB" style="flex-direction: row-reverse;"></div>
+        </div>
+    </div>
+
+    <div class="player-info" id="playerInfo">
+        <div class="player-role" id="hudRole">キッカー (Rakus FC)</div>
+        <div class="player-name" id="hudName">若葉のマラドーナ</div>
+        <div class="player-pos" id="hudPos">OMF / 背番号 10</div>
+    </div>
+
+    <div class="countdown" id="countdownElem">3</div>
+
+    <!-- 3D Field -->
+    <div class="field">
+        <div class="pitch-lines">
+            <div class="line-penalty-arc"></div>
+            <div class="line-penalty-area"></div>
+            <div class="line-goal-area"></div>
+            <div class="line-penalty-spot"></div>
+        </div>
+        <div class="goal"></div>
+        
+        <div class="gk" id="gkElem">
+            <div class="gk-name">GK 兵庫のノイアー</div>
+            <div class="gk-speech" id="gkSpeech">Fuck!!</div>
+            <div class="gk-head"></div>
+            <div class="gk-arm left-arm" id="gkArmL"></div>
+            <div class="gk-body"></div>
+            <div class="gk-arm right-arm" id="gkArmR"></div>
+        </div>
+
+        <div class="ball-container" id="ballElem">
+            <div class="ball-texture" id="ballTexture"></div>
+        </div>
+        
+        <div class="kicker" id="kickerElem">
+            <div class="kicker-speech" id="kickerSpeech">エターナルブリザード！！！</div>
+            <div class="kicker-head"></div>
+            <div class="kicker-body" id="kickerBody">10</div>
+            <div class="kicker-legs">
+                <div class="leg"></div><div class="leg"></div>
+            </div>
+        </div>
+
+        <div class="selection-ui" id="btnGroup" style="display:none;">
+            <div class="role-badge" id="btnBadge">コースを狙え！</div>
+            <button class="dir-btn" onclick="lockChoice('left')" id="btnLeft">◀ 左</button>
+            <button class="dir-btn" onclick="lockChoice('center')" id="btnCenter">▲ 中央</button>
+            <button class="dir-btn" onclick="lockChoice('right')" id="btnRight">右 ▶</button>
+        </div>
+    </div>
+
+    <!-- Messages -->
+    <div class="message-overlay" id="msgOverlay">GOOOOOOAL!!!!!</div>
+    
+    <!-- End Screen -->
+    <div class="result-screen" id="resultScreen">
+        <div class="result-title" id="resultMsg">Rakus FC WIN!!</div>
+        <button class="restart-btn" onclick="location.reload()">もう一度プレイ</button>
+    </div>
+
+    <script>
+        // --- データ定義 ---
+        const ALL_PLAYERS = [
+            { no: 1, name: "兵庫のノイアー", pos: "GK" },
+            { no: 2, name: "練馬のアウヴェス", pos: "RSB" },
+            { no: 3, name: "ラクスのヤンコレル", pos: "CB" },
+            { no: 4, name: "厚木のラモス", pos: "CB" },
+            { no: 5, name: "まじでカンテ", pos: "CMF" },
+            { no: 6, name: "ラクスのチュアメニンガ", pos: "DMF" },
+            { no: 7, name: "エロリスト・テクニシャンぶちぶち", pos: "LWG" },
+            { no: 8, name: "ラクスのトニー", pos: "CMF" },
+            { no: 9, name: "浦安のスアレス", pos: "CF" },
+            { no: 10, name: "若葉のマラドーナ", pos: "OMF" },
+            { no: 11, name: "バングラデッシュのメッシ", pos: "RWG" },
+            { no: 12, name: "川口のマルセロ（笑）", pos: "LSB" },
+            { no: 13, name: "ラクスのリュディガー", pos: "CB" },
+            { no: 14, name: "ラクスのマフニキ", pos: "LWG" }
+        ];
+
+        const SPEECH_QUOTES = [
+            "うおおおおおお！！！！",
+            "エターナルブリザード！！！",
+            "ぶちぶちぶちぶちぃぃぃぃい！！！！"
+        ];
+
+        function generateTeamList() {
+            let gk = ALL_PLAYERS[0];
+            let fieldPlayers = ALL_PLAYERS.slice(1);
+            for(let i = fieldPlayers.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [fieldPlayers[i], fieldPlayers[j]] = [fieldPlayers[j], fieldPlayers[i]];
+            }
+            return [gk, ...fieldPlayers.slice(0, 10)];
+        }
+
+        // --- P2P Network Logic ---
+        let peer = null;
+        let conn = null;
+        let isHost = false;
+        let myChoice = null;
+        let opponentChoice = null;
+
+        function hostGame() {
+            document.getElementById('lobbyMenu').style.display = 'none';
+            document.getElementById('hostWaitingInfo').style.display = 'block';
+            
+            const randomId = "RAKUS-" + Math.floor(1000 + Math.random() * 9000).toString();
+            document.getElementById('myRoomId').innerText = randomId;
+
+            peer = new Peer(randomId);
+            
+            peer.on('open', (id) => {
+                isHost = true;
+            });
+            
+            peer.on('connection', (connection) => {
+                conn = connection;
+                setupConnection();
+                conn.on('open', () => {
+                    const payload = {
+                        type: 'init',
+                        teamA: generateTeamList(),
+                        teamB: generateTeamList()
+                    };
+                    conn.send(payload);
+                    startGame(payload.teamA, payload.teamB);
+                });
+            });
+            
+            peer.on('error', (err) => { alert('通信エラー: ' + err.message); location.reload(); });
+        }
+
+        function joinGame() {
+            const id = document.getElementById('joinIdInput').value.trim().toUpperCase();
+            if(!id) return alert('合言葉を入力してください');
+            
+            document.getElementById('lobbyMenu').style.display = 'none';
+            document.getElementById('joinWaitingInfo').style.display = 'block';
+
+            peer = new Peer();
+            peer.on('open', () => {
+                conn = peer.connect(id);
+                conn.on('open', () => setupConnection());
+                conn.on('error', () => { alert('部屋が見つかりません'); location.reload(); });
+            });
+            peer.on('error', (err) => { alert('通信エラー: ' + err.message); location.reload(); });
+        }
+
+        function setupConnection() {
+            conn.on('data', (data) => {
+                if(data.type === 'init') {
+                    isHost = false;
+                    startGame(data.teamA, data.teamB);
+                } else if(data.type === 'choice') {
+                    opponentChoice = data.dir;
+                    checkChoices();
+                }
+            });
+            conn.on('close', () => {
+                alert('対戦相手との通信が切断されました');
+                location.reload();
+            });
+        }
+
+        // --- Game Logic ---
+        let teamA = [], teamB = [];
+        let currentKicksA = 0, currentKicksB = 0;
+        let scoreA = 0, scoreB = 0;
+        let histA = [], histB = [];
+        let isAnimating = false;
+
+        const uiScoreA = document.getElementById('scoreA');
+        const uiScoreB = document.getElementById('scoreB');
+        const uiHistA = document.getElementById('histA');
+        const uiHistB = document.getElementById('histB');
+        const hudRole = document.getElementById('hudRole');
+        const hudName = document.getElementById('hudName');
+        const hudPos = document.getElementById('hudPos');
+        const btnBadge = document.getElementById('btnBadge');
+        const btnGroup = document.getElementById('btnGroup');
+        
+        const ballElem = document.getElementById('ballElem');
+        const ballTexture = document.getElementById('ballTexture');
+        const gkElem = document.getElementById('gkElem');
+        const gkSpeech = document.getElementById('gkSpeech');
+        
+        const kickerElem = document.getElementById('kickerElem');
+        const kickerBody = document.getElementById('kickerBody');
+        const kickerSpeech = document.getElementById('kickerSpeech');
+        
+        const msgOverlay = document.getElementById('msgOverlay');
+        const countdownElem = document.getElementById('countdownElem');
+
+        function startGame(tA, tB) {
+            teamA = tA;
+            teamB = tB;
+            document.getElementById('lobbyOverlay').style.opacity = 0;
+            setTimeout(() => { document.getElementById('lobbyOverlay').style.display = 'none'; }, 500);
+            btnGroup.style.display = 'flex';
+            setupTurn();
+        }
+
+        function updateScoreboard() {
+            uiScoreA.innerText = scoreA;
+            uiScoreB.innerText = scoreB;
+            
+            uiHistA.innerHTML = '';
+            for(let i=0; i<Math.max(5, histA.length); i++) {
+                let div = document.createElement('div');
+                div.className = 'dot ' + (histA[i] ? histA[i].toLowerCase() : '');
+                div.innerText = histA[i] || '-';
+                uiHistA.appendChild(div);
+            }
+            
+            uiHistB.innerHTML = '';
+            for(let i=0; i<Math.max(5, histB.length); i++) {
+                let div = document.createElement('div');
+                div.className = 'dot ' + (histB[i] ? histB[i].toLowerCase() : '');
+                div.innerText = histB[i] || '-';
+                uiHistB.appendChild(div);
+            }
+        }
+
+        function setupTurn() {
+            updateScoreboard();
+            if(checkWinCondition()) return;
+
+            // Reset view
+            ballElem.style.transition = 'none';
+            gkElem.style.transition = 'none';
+            kickerElem.style.transition = 'none';
+            
+            ballElem.style.transform = 'translateX(-50%) scale(1)';
+            ballElem.style.bottom = '180px';
+            ballTexture.className = 'ball-texture';
+            
+            gkElem.style.transform = '';
+            gkElem.style.bottom = '';
+            gkElem.className = 'gk';
+            gkSpeech.classList.remove('show');
+            
+            kickerElem.className = 'kicker';
+            kickerSpeech.classList.remove('show');
+            
+            isAnimating = false;
+            myChoice = null;
+            opponentChoice = null;
+            setUIEnabled(true);
+
+            let isRakusKicking = (currentKicksA === currentKicksB);
+            let amIKicking = isHost ? isRakusKicking : !isRakusKicking;
+
+            if (isRakusKicking) {
+                let kickerIdx = (currentKicksA + 1) % 11; if(kickerIdx === 0) kickerIdx = 10;
+                let kicker = teamA[kickerIdx];
+                
+                hudRole.innerText = 'キッカー (Rakus FC)'; hudRole.style.color = 'var(--rakus)';
+                hudName.innerText = kicker.name;
+                hudPos.innerText = `背番号 ${kicker.no} / ${kicker.pos}`;
+                kickerBody.innerText = kicker.no; kickerBody.style.background = 'var(--rakus)';
+            } else {
+                let kickerIdx = (currentKicksB + 1) % 11; if(kickerIdx === 0) kickerIdx = 10;
+                let kicker = teamB[kickerIdx];
+                
+                hudRole.innerText = `キッカー (BREXA FC)`; hudRole.style.color = 'var(--brexa)';
+                hudName.innerText = kicker.name;
+                hudPos.innerText = `背番号 ${kicker.no} / ${kicker.pos}`;
+                kickerBody.innerText = kicker.no; kickerBody.style.background = 'var(--brexa)';
+            }
+
+            if (amIKicking) {
+                btnBadge.innerText = '★ あなたの攻撃 ★　シュートコースを選択！';
+                btnBadge.style.background = isHost ? 'var(--rakus)' : 'var(--brexa)';
+                btnBadge.style.color = '#fff';
+            } else {
+                btnBadge.innerText = '★ 相手の攻撃 ★　セーブする方向を選択！';
+                btnBadge.style.background = '#eab308'; btnBadge.style.color = '#000';
+            }
+        }
+
+        function setUIEnabled(enabled) {
+            document.getElementById('btnLeft').disabled = !enabled;
+            document.getElementById('btnCenter').disabled = !enabled;
+            document.getElementById('btnRight').disabled = !enabled;
+        }
+
+        function lockChoice(dir) {
+            if(isAnimating) return;
+            myChoice = dir;
+            setUIEnabled(false);
+            conn.send({ type: 'choice', dir: dir });
+            
+            btnBadge.innerText = '相手の選択完了を待機中...';
+            btnBadge.style.background = '#64748b'; btnBadge.style.color = '#fff';
+
+            checkChoices();
+        }
+
+        function checkChoices() {
+            if(myChoice && opponentChoice) {
+                let isRakusKicking = (currentKicksA === currentKicksB);
+                let amIKicking = isHost ? isRakusKicking : !isRakusKicking;
+                
+                let kickerDir, gkDir;
+                if (amIKicking) {
+                    kickerDir = myChoice; gkDir = opponentChoice;
+                } else {
+                    kickerDir = opponentChoice; gkDir = myChoice;
+                }
+                
+                myChoice = null; opponentChoice = null;
+                executeTurn(kickerDir, gkDir, isRakusKicking);
+            }
+        }
+
+        function executeTurn(kickerDir, gkDir, isRakusKicking) {
+            isAnimating = true;
+
+            let kickerIdx = (isRakusKicking ? currentKicksA : currentKicksB) + 1;
+            kickerIdx = kickerIdx % 11;
+            if (kickerIdx === 0) kickerIdx = 10;
+            let currentKicker = isRakusKicking ? teamA[kickerIdx] : teamB[kickerIdx];
+
+            if (currentKicker.no >= 2 && currentKicker.no <= 14) {
+                const quote = SPEECH_QUOTES[Math.floor(Math.random() * SPEECH_QUOTES.length)];
+                kickerSpeech.innerText = quote;
+                kickerSpeech.classList.add('show');
+            }
+
+            let count = 3;
+            countdownElem.innerText = count;
+            countdownElem.className = 'countdown show';
+
+            let countInterval = setInterval(() => {
+                count--;
+                if(count > 0) {
+                    countdownElem.className = 'countdown';
+                    setTimeout(() => {
+                        countdownElem.innerText = count;
+                        countdownElem.className = 'countdown show';
+                    }, 50);
+                } else {
+                    clearInterval(countInterval);
+                    countdownElem.className = 'countdown';
+                    kickerSpeech.classList.remove('show');
+                    kickerElem.style.transition = 'all 0.4s cubic-bezier(0.2, 0.8, 0.2, 1)';
+                    kickerElem.classList.add('run');
+                    
+                    setTimeout(() => {
+                        kickerElem.classList.remove('run');
+                        kickerElem.classList.add('kick');
+                        animateShot(kickerDir, gkDir, isRakusKicking);
+                    }, 400);
+                }
+            }, 1000);
+        }
+
+        function animateShot(kickerDir, gkDir, isRakusKicking) {
+            ballElem.style.transition = 'all 0.4s cubic-bezier(0.25, 0.8, 0.25, 1)';
+            gkElem.style.transition = 'all 0.3s cubic-bezier(0.1, 0.9, 0.2, 1)';
+            ballTexture.classList.add('spin');
+
+            let bX, bY = '380px', scale = '0.5';
+            if(kickerDir === 'left') bX = 'calc(-50% - 150px)';
+            if(kickerDir === 'center') bX = 'calc(-50%)';
+            if(kickerDir === 'right') bX = 'calc(-50% + 150px)';
+            
+            ballElem.style.transform = `translateX(${bX}) scale(${scale})`;
+            ballElem.style.bottom = bY;
+            
+            setTimeout(() => {
+                if(gkDir === 'left') gkElem.classList.add('dive-left');
+                if(gkDir === 'right') gkElem.classList.add('dive-right');
+                if(gkDir === 'center') gkElem.classList.add('dive-center');
+            }, 100);
+
+            setTimeout(() => {
+                ballTexture.classList.remove('spin');
+                const isGoal = (kickerDir !== gkDir);
+                
+                if (isGoal) {
+                    showMessage('GOOOOOOAL!!!!!', 'mes-goal');
+                    gkSpeech.classList.add('show');
+                    if(isRakusKicking) { scoreA++; histA.push('O'); } else { scoreB++; histB.push('O'); }
+                } else {
+                    ballElem.style.bottom = '300px'; 
+                    let reboundX = gkDir === 'left' ? 'calc(-50% - 180px)' : (gkDir === 'right' ? 'calc(-50% + 180px)' : 'calc(-50%)');
+                    ballElem.style.transform = `translateX(${reboundX}) scale(${scale})`;
+                    showMessage('残念！！！', 'mes-save');
+                    if(isRakusKicking) { histA.push('X'); } else { histB.push('X'); }
+                }
+
+                if(isRakusKicking) currentKicksA++; else currentKicksB++;
+                setTimeout(setupTurn, 2500);
+            }, 500);
+        }
+
+        function showMessage(text, className) {
+            msgOverlay.innerText = text;
+            msgOverlay.className = `message-overlay show ${className}`;
+            setTimeout(() => { msgOverlay.classList.remove('show'); }, 2000);
+        }
+
+        function checkWinCondition() {
+            let remainA = Math.max(0, 5 - currentKicksA);
+            let remainB = Math.max(0, 5 - currentKicksB);
+            
+            if (currentKicksA <= 5 && currentKicksB <= 5) {
+                if (scoreA > scoreB + remainB) return endGame('Rakus FC');
+                if (scoreB > scoreA + remainA) return endGame('BREXA FC');
+            } 
+            else if (currentKicksA === currentKicksB) {
+                if (scoreA > scoreB) return endGame('Rakus FC');
+                if (scoreB > scoreA) return endGame('BREXA FC');
+            }
+            return false;
+        }
+
+        function endGame(winnerName) {
+            document.getElementById('resultScreen').style.display = 'flex';
+            document.getElementById('resultMsg').innerText = `${winnerName} WIN!!`;
+            setUIEnabled(false);
+            return true;
+        }
+
+    </script>
+</body>
+</html>
